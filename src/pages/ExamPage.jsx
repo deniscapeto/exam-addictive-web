@@ -3,6 +3,8 @@ import { useParams, Link } from 'react-router-dom'
 import { examService } from '../services/api'
 import Question from '../components/Question'
 import Results from '../components/Results'
+import ProgressBar from '../components/ProgressBar'
+import QuestionNavigation from '../components/QuestionNavigation'
 import Loading from '../components/Loading'
 import ErrorMessage from '../components/ErrorMessage'
 
@@ -11,8 +13,21 @@ function ExamPage() {
   const [exam, setExam] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [answers, setAnswers] = useState({})
-  const [submitted, setSubmitted] = useState(false)
+  
+  // Current question index
+  const [currentIndex, setCurrentIndex] = useState(0)
+  
+  // Answers selected but not yet submitted
+  const [selectedAnswers, setSelectedAnswers] = useState({})
+  
+  // Answers that have been submitted (locked in)
+  const [submittedAnswers, setSubmittedAnswers] = useState({})
+  
+  // Set of question indices that have been submitted
+  const [submittedQuestions, setSubmittedQuestions] = useState(new Set())
+  
+  // Whether to show final results
+  const [showResults, setShowResults] = useState(false)
 
   const fetchExam = async () => {
     setLoading(true)
@@ -41,27 +56,61 @@ function ExamPage() {
   }, [examId])
   
   const handleAnswerSelect = (questionId, answerId) => {
-    setAnswers(prev => ({
+    setSelectedAnswers(prev => ({
       ...prev,
       [questionId]: answerId
     }))
   }
   
-  const handleSubmit = () => {
-    setSubmitted(true)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+  const handleSubmitAnswer = (questionId) => {
+    const answer = selectedAnswers[questionId]
+    if (answer) {
+      setSubmittedAnswers(prev => ({
+        ...prev,
+        [questionId]: answer
+      }))
+      setSubmittedQuestions(prev => new Set([...prev, currentIndex]))
+    }
+  }
+  
+  const handleNavigate = (index) => {
+    if (index >= 0 && index < exam.questions.length) {
+      setCurrentIndex(index)
+      setShowResults(false)
+    }
+  }
+  
+  const handleNext = () => {
+    if (currentIndex < exam.questions.length - 1) {
+      setCurrentIndex(prev => prev + 1)
+    } else if (allQuestionsAnswered) {
+      setShowResults(true)
+    }
+  }
+  
+  const handlePrevious = () => {
+    if (currentIndex > 0) {
+      setCurrentIndex(prev => prev - 1)
+    }
   }
   
   const handleRetry = () => {
-    setAnswers({})
-    setSubmitted(false)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setSelectedAnswers({})
+    setSubmittedAnswers({})
+    setSubmittedQuestions(new Set())
+    setCurrentIndex(0)
+    setShowResults(false)
+  }
+  
+  const handleReviewQuestion = (index) => {
+    setCurrentIndex(index)
+    setShowResults(false)
   }
   
   const calculateScore = () => {
     if (!exam) return 0
     return exam.questions.reduce((score, question) => {
-      return answers[question.id] === question.correctAnswer ? score + 1 : score
+      return submittedAnswers[question.id] === question.correctAnswer ? score + 1 : score
     }, 0)
   }
 
@@ -102,8 +151,13 @@ function ExamPage() {
     )
   }
   
-  const answeredCount = Object.keys(answers).length
+  const currentQuestion = exam.questions[currentIndex]
   const totalQuestions = exam.questions.length
+  const allQuestionsAnswered = submittedQuestions.size === totalQuestions
+  
+  // Get the answer for current question (submitted or selected)
+  const currentAnswer = submittedAnswers[currentQuestion.id] || selectedAnswers[currentQuestion.id]
+  const isCurrentSubmitted = submittedQuestions.has(currentIndex)
   
   return (
     <div className="max-w-3xl mx-auto">
@@ -111,6 +165,7 @@ function ExamPage() {
         ← Back to exams
       </Link>
       
+      {/* Exam Header */}
       <div className="mb-6">
         <h1 className="text-2xl font-semibold text-gray-900 mb-2">
           {exam.title}
@@ -127,41 +182,60 @@ function ExamPage() {
         </div>
       </div>
       
-      {submitted && (
+      {/* Show Results or Question */}
+      {showResults ? (
         <Results 
           score={calculateScore()} 
           totalQuestions={totalQuestions}
+          answers={submittedAnswers}
+          questions={exam.questions}
           onRetry={handleRetry}
+          onReviewQuestion={handleReviewQuestion}
         />
-      )}
-      
-      <div className="mb-6">
-        {exam.questions.map((question, index) => (
-          <Question
-            key={question.id}
-            question={question}
-            questionNumber={index + 1}
-            selectedAnswer={answers[question.id]}
-            onAnswerSelect={handleAnswerSelect}
-            showResults={submitted}
+      ) : (
+        <>
+          {/* Progress Bar */}
+          <ProgressBar 
+            current={currentIndex + 1}
+            total={totalQuestions}
+            submittedCount={submittedQuestions.size}
           />
-        ))}
-      </div>
-      
-      {!submitted && (
-        <div className="sticky bottom-4 bg-white border border-gray-200 rounded-lg p-4 shadow-lg">
-          <div className="flex items-center justify-between">
-            <span className="text-gray-600">
-              {answeredCount} of {totalQuestions} questions answered
-            </span>
-            <button
-              onClick={handleSubmit}
-              className="px-6 py-2 bg-gray-900 text-white rounded hover:bg-gray-800 transition-colors disabled:bg-gray-400"
-            >
-              Submit Exam
-            </button>
-          </div>
-        </div>
+          
+          {/* Question Navigation */}
+          <QuestionNavigation
+            currentIndex={currentIndex}
+            totalQuestions={totalQuestions}
+            submittedQuestions={submittedQuestions}
+            onNavigate={handleNavigate}
+          />
+          
+          {/* Current Question */}
+          <Question
+            question={currentQuestion}
+            questionNumber={currentIndex + 1}
+            selectedAnswer={currentAnswer}
+            onAnswerSelect={handleAnswerSelect}
+            isSubmitted={isCurrentSubmitted}
+            onSubmit={handleSubmitAnswer}
+            onNext={handleNext}
+            onPrevious={handlePrevious}
+            isFirst={currentIndex === 0}
+            isLast={currentIndex === totalQuestions - 1}
+            allAnswered={allQuestionsAnswered}
+          />
+          
+          {/* Show "See Results" button if all answered but not on last question */}
+          {allQuestionsAnswered && !showResults && (
+            <div className="mt-4 text-center">
+              <button
+                onClick={() => setShowResults(true)}
+                className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+              >
+                See Final Results
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   )
